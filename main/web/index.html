@@ -31,7 +31,7 @@
   .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
   label { display: block; font-weight: 600; margin: 12px 0 4px; }
   label.inline { display: flex; align-items: center; gap: 8px; font-weight: 400; margin-top: 8px; }
-  input[type=text], input[type=password] {
+  input[type=text], input[type=password], input[type=search] {
     width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--field); color: var(--text); font: inherit;
   }
@@ -45,6 +45,33 @@
   .msg { margin-top: 12px; font-size: 14px; }
   .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
   #offline { display: none; background: var(--bad); color: #fff; padding: 8px 12px; border-radius: 8px; margin-bottom: 16px; }
+
+  /* Devices */
+  .sect-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+  .sect-head h2 { margin: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--text); border: 0; border-radius: 0; padding: 6px 12px; font-weight: 500; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .toolbar input[type=search] { flex: 1 1 160px; width: auto; min-width: 0; padding: 6px 10px; }
+  .devlist { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; overscroll-behavior: contain; }
+  .dev { display: grid; grid-template-columns: 14px 1fr auto; gap: 2px 10px; padding: 10px 12px;
+         border-bottom: 1px solid var(--line); align-items: center; }
+  .dev:last-child { border-bottom: 0; }
+  .dev .dot { grid-column: 1; grid-row: 1 / 3; align-self: start; margin: 7px 0 0; }
+  .dev .main { grid-column: 2; grid-row: 1; min-width: 0; }
+  .dev .ips { font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .dev .ips .ll { color: var(--muted); font-weight: 400; }
+  .dev .seen { grid-column: 3; grid-row: 1; font-size: 13px; color: var(--muted); text-align: right; white-space: nowrap; }
+  .dev .sub { grid-column: 2; grid-row: 2; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .dev .act { grid-column: 3; grid-row: 2; justify-self: end; }
+  .dev .act button { padding: 3px 10px; font-size: 13px; font-weight: 500; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 10px;
+           border: 1px solid var(--line); color: var(--muted); margin-left: 6px; vertical-align: 1px; }
+  .badge.plc { color: var(--accent); border-color: var(--accent); }
+  .badge.pnio { color: var(--ok); border-color: var(--ok); }
+  .devempty { padding: 14px 12px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -61,13 +88,34 @@
       <dt>Ethernet</dt><dd id="s-eth">…</dd>
       <dt>Wi-Fi</dt><dd id="s-wifi">…</dd>
       <dt>PLC</dt><dd id="s-plc">…</dd>
-      <dt>Other devices</dt><dd id="s-nat">…</dd>
       <dt>Traffic</dt><dd id="s-traffic">…</dd>
       <dt>Reconnects</dt><dd id="s-reconnects">…</dd>
       <dt>Uptime</dt><dd id="s-uptime">…</dd>
       <dt>Last reset</dt><dd id="s-reset">…</dd>
       <dt>Free memory</dt><dd id="s-heap">…</dd>
     </dl>
+  </section>
+
+  <section>
+    <div class="sect-head">
+      <h2>Devices</h2>
+      <span class="muted" id="dev-summary"></span>
+    </div>
+    <div class="toolbar">
+      <div class="seg" id="dev-filter">
+        <button type="button" data-filter="all" class="on">All</button>
+        <button type="button" data-filter="active">Active</button>
+        <button type="button" data-filter="inactive">Inactive</button>
+      </div>
+      <input type="search" id="dev-search" placeholder="Filter by IP or MAC" autocomplete="off" aria-label="Filter devices by IP or MAC">
+    </div>
+    <div class="devlist" id="devlist" role="list"></div>
+    <div class="hint" id="dev-note"></div>
+    <div class="row">
+      <button type="button" class="secondary" id="forget-inactive">Forget inactive devices</button>
+    </div>
+    <div class="msg" id="dev-msg"></div>
+    <div class="hint">Devices on the switch are kept in the bridge's flash, so they survive restarts and a change of Wi-Fi network. <em>Inactive</em> means no frame in the last 5 minutes, or none since the last restart. A device that is forgotten while it's still there is learned again with its next frame. PROFINET IO devices on Wi-Fi are only kept in memory and drop off after a minute of silence.</div>
   </section>
 
   <section>
@@ -136,24 +184,197 @@ function signal(rssi) {
   return rssi >= -60 ? 'excellent' : rssi >= -67 ? 'good' : rssi >= -75 ? 'fair' : 'weak';
 }
 
-function renderDevices(nat) {
-  if (!nat.enabled) { setText('s-nat', 'Not bridged'); return; }
-  if (!nat.active) { setText('s-nat', 'Enabled: needs the PLC IP and a restart', 'warn'); return; }
-  if (!nat.devices.length) { setText('s-nat', 'None seen yet', 'warn'); return; }
-  const el = $('s-nat');
-  el.textContent = '';
-  for (const d of nat.devices) {
-    const row = document.createElement('div');
-    const dot = document.createElement('span');
-    dot.className = 'dot ' + (d.idle_s >= 0 && d.idle_s < 300 ? 'ok' : 'warn');
-    row.appendChild(dot);
-    const seen = d.idle_s < 0 ? 'not seen since restart' :
-                 d.idle_s < 60 ? 'active' : 'last frame ' + duration(d.idle_s) + ' ago';
-    row.appendChild(document.createTextNode(d.ip + ' · ' + d.mac + ' · to Wi-Fi ' + d.to_wifi.toLocaleString() +
-      ', from Wi-Fi ' + d.to_eth.toLocaleString() + ' · ' + seen));
-    el.appendChild(row);
-  }
+/* ---------- Devices ---------- */
+
+let lastStatus = null;
+let devFilter = 'all';
+const devRows = new Map();                  // key -> row element, kept across refreshes
+
+function ago(s) {
+  if (s === null) return '';
+  if (s < 0) return 'not since restart';
+  if (s < 10) return 'now';
+  if (s < 60) return s + ' s ago';
+  return duration(s) + ' ago';
 }
+
+function isLinkLocal(ip) { return ip.startsWith('169.254.'); }
+
+function ipKey(ip) { return ip.split('.').reduce((a, b) => a * 256 + Number(b), 0); }
+
+// One entry per device: the PLC, other devices on the switch (their IPs grouped by MAC), and
+// PROFINET IO devices on Wi-Fi.
+function deviceModel(s) {
+  const list = [];
+  const activeS = s.nat.active_s || 300;
+  if (s.plc.mac) {
+    list.push({ key: 'plc', kind: 'plc', mac: s.plc.mac, ips: s.plc.ip ? [s.plc.ip] : [],
+                active: s.plc.seen && s.ethernet.link, idle: null,
+                where: 'On the switch · the bridge joins Wi-Fi as this device' });
+  }
+  if (s.nat.active) {
+    const byMac = new Map();
+    for (const d of s.nat.devices) {
+      let g = byMac.get(d.mac);
+      if (!g) {
+        g = { key: 'nat-' + d.mac, kind: 'nat', mac: d.mac, ips: [], toWifi: 0, toEth: 0, idle: -1,
+              where: 'On the switch · bridged under the PLC’s MAC' };
+        byMac.set(d.mac, g);
+      }
+      g.ips.push(d.ip);
+      g.toWifi += d.to_wifi;
+      g.toEth += d.to_eth;
+      if (d.idle_s >= 0 && (g.idle < 0 || d.idle_s < g.idle)) g.idle = d.idle_s;
+    }
+    for (const g of byMac.values()) {
+      g.ips.sort((a, b) => (isLinkLocal(a) - isLinkLocal(b)) || (ipKey(a) - ipKey(b)));
+      g.active = g.idle >= 0 && g.idle < activeS;
+      list.push(g);
+    }
+  }
+  for (const p of s.pnio.devices) {
+    list.push({ key: 'pnio-' + p.mac, kind: 'pnio', mac: p.mac, ips: [], active: true, idle: p.idle_s,
+                where: 'On Wi-Fi · receives the PLC’s cyclic data and alarms' });
+  }
+  // The PLC, then the switch (active, idle, not seen since restart), then Wi-Fi.
+  const rank = d => d.kind === 'plc' ? 0 : d.kind === 'pnio' ? 4 : d.active ? 1 : d.idle >= 0 ? 2 : 3;
+  list.sort((a, b) => (rank(a) - rank(b)) || ((a.idle ?? 0) - (b.idle ?? 0)) || a.mac.localeCompare(b.mac));
+  return list;
+}
+
+function makeRow(d) {
+  const el = document.createElement('div');
+  el.className = 'dev';
+  el.setAttribute('role', 'listitem');
+  el.innerHTML = '<span class="dot"></span><div class="main"><span class="ips"></span><span class="badge"></span></div>' +
+                 '<div class="seen"></div><div class="sub"></div><div class="act"></div>';
+  if (d.kind === 'nat') {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'secondary';
+    b.textContent = 'Forget';
+    b.dataset.forget = '1';
+    el.querySelector('.act').appendChild(b);
+  }
+  return el;
+}
+
+function updateRow(el, d) {
+  el.querySelector('.dot').className = 'dot ' + (d.active ? 'ok' : 'warn');
+  const ips = el.querySelector('.ips');
+  ips.textContent = '';
+  if (!d.ips.length) {
+    ips.textContent = d.mac;
+  }
+  d.ips.forEach((ip, i) => {
+    if (i) ips.appendChild(document.createTextNode(', '));
+    const span = document.createElement('span');
+    span.textContent = ip + (isLinkLocal(ip) ? ' (link-local)' : '');
+    if (isLinkLocal(ip)) span.className = 'll';
+    ips.appendChild(span);
+  });
+  const badge = el.querySelector('.badge');
+  badge.className = 'badge ' + d.kind;
+  badge.textContent = d.kind === 'plc' ? 'PLC' : d.kind === 'pnio' ? 'PROFINET IO' : 'Switch';
+  el.querySelector('.seen').textContent = d.kind === 'plc' ? (d.active ? 'active' : 'not seen since link-up') : ago(d.idle);
+  const parts = [];
+  if (d.ips.length) parts.push(d.mac);
+  if (d.kind === 'nat') parts.push('to Wi-Fi ' + d.toWifi.toLocaleString() + ' · from Wi-Fi ' + d.toEth.toLocaleString());
+  parts.push(d.where);
+  el.querySelector('.sub').textContent = parts.join(' · ');
+  el.dataset.ips = d.ips.join(',');
+  el.dataset.active = d.active ? '1' : '';
+}
+
+function renderDeviceList() {
+  const s = lastStatus;
+  if (!s) return;
+  const model = deviceModel(s);
+  const q = $('dev-search').value.trim().toLowerCase();
+  const shown = model.filter(d =>
+    (devFilter === 'all' || (devFilter === 'active') === d.active) &&
+    (!q || d.mac.toLowerCase().includes(q) || d.ips.some(ip => ip.includes(q))));
+
+  const active = model.filter(d => d.active && d.kind !== 'pnio').length;
+  const inactive = model.filter(d => !d.active).length;
+  const onWifi = model.filter(d => d.kind === 'pnio').length;
+  $('dev-summary').textContent = active + ' active · ' + inactive + ' inactive' + (onWifi ? ' · ' + onWifi + ' on Wi-Fi' : '');
+
+  const list = $('devlist');
+  const keep = new Set();
+  shown.forEach((d, i) => {
+    let el = devRows.get(d.key);
+    if (!el) {
+      el = makeRow(d);
+      devRows.set(d.key, el);
+    }
+    updateRow(el, d);
+    if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);   // move only when out of place
+    keep.add(d.key);
+  });
+  for (const [key, el] of devRows) {
+    if (!keep.has(key)) { el.remove(); devRows.delete(key); }
+  }
+  let empty = list.querySelector('.devempty');
+  if (!shown.length) {
+    if (!empty) { empty = document.createElement('div'); empty.className = 'devempty'; list.appendChild(empty); }
+    empty.textContent = model.length ? 'No devices match.' : 'No devices seen yet.';
+  } else if (empty) {
+    empty.remove();
+  }
+
+  $('dev-note').textContent = !s.nat.enabled
+    ? 'Other devices on the switch aren’t bridged: tick “Also bridge other devices on the switch” in Settings.'
+    : !s.nat.active ? 'Bridging other devices needs the PLC IP and a restart.' : '';
+  $('forget-inactive').disabled = !s.nat.active || !model.some(d => d.kind === 'nat' && !d.active);
+}
+
+async function forget(what) {
+  const r = await (await fetch('/api/devices/forget', { method: 'POST', body: new URLSearchParams({ ip: what }) })).json();
+  if (!r.ok) throw new Error(r.error);
+  return r.removed;
+}
+
+$('devlist').addEventListener('click', async ev => {
+  const b = ev.target.closest('button[data-forget]');
+  if (!b) return;
+  const row = b.closest('.dev');
+  const ips = row.dataset.ips.split(',').filter(Boolean);
+  if (row.dataset.active && !confirm(ips.join(', ') + ' is active. It will be learned again with its next frame. Forget it anyway?')) {
+    return;
+  }
+  b.disabled = true;
+  try {
+    let removed = 0;
+    for (const ip of ips) removed += await forget(ip);
+    message('dev-msg', 'Forgot ' + ips.join(', ') + '.', removed > 0);
+  } catch (e) {
+    message('dev-msg', 'Could not forget the device: ' + e.message, false);
+  }
+  b.disabled = false;
+  refresh();
+});
+
+$('forget-inactive').addEventListener('click', async () => {
+  $('forget-inactive').disabled = true;
+  try {
+    const n = await forget('inactive');
+    message('dev-msg', n ? 'Forgot ' + n + ' inactive address' + (n === 1 ? '' : 'es') + '.' : 'No inactive devices.', true);
+  } catch (e) {
+    message('dev-msg', 'Could not forget devices: ' + e.message, false);
+  }
+  refresh();
+});
+
+$('dev-filter').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-filter]');
+  if (!b) return;
+  devFilter = b.dataset.filter;
+  for (const x of $('dev-filter').children) x.classList.toggle('on', x === b);
+  renderDeviceList();
+});
+
+$('dev-search').addEventListener('input', renderDeviceList);
 
 async function refresh() {
   try {
@@ -176,7 +397,8 @@ async function refresh() {
     } else {
       setText('s-plc', 'Not found yet' + (s.plc.ip ? ' (looking for ' + s.plc.ip + ')' : ''), 'warn');
     }
-    renderDevices(s.nat);
+    lastStatus = s;
+    renderDeviceList();
     const c = s.counters;
     const fails = c.eth2wifi_queue_full + c.eth2wifi_tx_fail + c.wifi2eth_tx_fail;
     setText('s-traffic', 'PLC → Wi-Fi ' + c.eth2wifi.toLocaleString() + ' · Wi-Fi → PLC ' + c.wifi2eth.toLocaleString() +

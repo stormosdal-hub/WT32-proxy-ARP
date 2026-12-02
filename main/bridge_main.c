@@ -691,7 +691,7 @@ void bridge_get_status(bridge_status_t *status)
     status->reconnects = s_stats.reconnects;
     status->eth2wifi_pnio = s_stats.eth2wifi_pnio;
 #if CONFIG_BRIDGE_FORWARD_PNIO
-    status->pnio_devices = pnio_peer_count();
+    status->pnio_devices = pnio_get_peers(status->pnio_peers, PNIO_MAX_PEERS);
 #endif
     status->setup_ap_active = s_ap_enabled;
     status->setup_ap_clients = setup_ap_client_count();

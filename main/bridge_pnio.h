@@ -24,5 +24,13 @@ bool pnio_peer_known(const uint8_t *mac);
 
 int pnio_peer_count(void);
 
+typedef struct {
+    uint8_t mac[6];
+    int32_t idle_s;                     // seconds since its last PROFINET frame
+} pnio_peer_info_t;
+
+// Copies the devices currently present; returns how many.
+int pnio_get_peers(pnio_peer_info_t *out, int max);
+
 // A device that appeared (or came back) since the last call, for the log. Returns false if none.
 bool pnio_take_new_peer(uint8_t mac[6]);

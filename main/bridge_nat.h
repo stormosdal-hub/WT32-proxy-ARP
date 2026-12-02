@@ -41,3 +41,14 @@ bool nat_ingress(uint8_t *frame, uint16_t len, const uint8_t *station_mac);
 
 // Copies the table; returns the number of devices.
 size_t nat_get_devices(nat_device_t *out, size_t max);
+
+// A device that sent a frame within this many seconds counts as active (setup page, console).
+#define NAT_ACTIVE_S        300
+
+// Removes a device's entry (one IP). Returns true if it was in the table. Saved by
+// nat_save_if_changed(). A device that is still there is learned again with its next frame.
+bool nat_forget(uint32_t ip);
+
+// Removes every entry that is not active (not seen within NAT_ACTIVE_S, or not since boot), or
+// with `all`, every entry. Returns how many were removed.
+int nat_forget_inactive(bool all);

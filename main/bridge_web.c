@@ -6,6 +6,7 @@
  *   GET  /api/config    current settings without passwords (JSON)
  *   POST /api/config    save settings (form-encoded), then restart
  *   POST /api/ota       firmware image as the raw request body, then restart
+ *   POST /api/devices/forget   ip=<a.b.c.d | inactive | all>: remove devices on the switch
  *   POST /api/restart
  */
 #include <ctype.h>
@@ -30,6 +31,7 @@
 static const char *TAG = "web";
 
 #define MAX_FORM_LEN    1024
+#define STATUS_JSON_LEN 4096
 #define OTA_CHUNK_LEN   4096
 #define OTA_MAX_TIMEOUTS 5
 
@@ -167,8 +169,12 @@ static esp_err_t status_get(httpd_req_t *req)
     const esp_app_desc_t *app = esp_app_get_description();
     const esp_partition_t *running = esp_ota_get_running_partition();
 
-    char json[2048];
-    strbuf_t sb = { json, sizeof(json), 0 };
+    // Up to 16 devices on the switch and 8 on Wi-Fi: too big for the server task's stack.
+    char *json = malloc(STATUS_JSON_LEN);
+    if (!json) {
+        return send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"out of memory\"}");
+    }
+    strbuf_t sb = { json, STATUS_JSON_LEN, 0 };
     sb_printf(&sb, "{\"uptime_s\":%" PRId64 ",\"reset_reason\":\"%s\",\"free_heap\":%" PRIu32 ",\"min_free_heap\":%" PRIu32,
               esp_timer_get_time() / 1000000, reset_reason_name(esp_reset_reason()),
               esp_get_free_heap_size(), esp_get_minimum_free_heap_size());
@@ -200,18 +206,63 @@ static esp_err_t status_get(httpd_req_t *req)
               st.wifi2eth_fwd, st.wifi2eth_tx_fail, st.reconnects, st.eth2wifi_pnio, st.pnio_devices);
     sb_printf(&sb, ",\"setup_ap\":{\"active\":%s,\"clients\":%d}", st.setup_ap_active ? "true" : "false",
               st.setup_ap_clients);
-    sb_printf(&sb, ",\"nat\":{\"enabled\":%s,\"active\":%s,\"devices\":[", cfg.nat_enabled ? "true" : "false",
-              st.nat_active ? "true" : "false");
+    sb_printf(&sb, ",\"nat\":{\"enabled\":%s,\"active\":%s,\"active_s\":%d,\"devices\":[", cfg.nat_enabled ? "true" : "false",
+              st.nat_active ? "true" : "false", NAT_ACTIVE_S);
     for (int i = 0; i < st.nat_count; i++) {
         const nat_device_t *d = &st.nat_devices[i];
         sb_printf(&sb, "%s{\"ip\":\"" IPV4_FMT "\",\"mac\":\"" MACSTR "\",\"to_wifi\":%" PRIu32
                   ",\"to_eth\":%" PRIu32 ",\"idle_s\":%" PRId32 "}",
                   i ? "," : "", IPV4_ARGS(d->ip), MAC2STR(d->mac), d->to_wifi, d->to_eth, d->idle_s);
     }
-    sb_printf(&sb, "]}}");
-    if (sb.len >= sb.size) {
-        return send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"status too large\"}");
+    sb_printf(&sb, "]},\"pnio\":{\"devices\":[");
+    for (int i = 0; i < st.pnio_devices; i++) {
+        const pnio_peer_info_t *p = &st.pnio_peers[i];
+        sb_printf(&sb, "%s{\"mac\":\"" MACSTR "\",\"idle_s\":%" PRId32 "}", i ? "," : "", MAC2STR(p->mac), p->idle_s);
     }
+    sb_printf(&sb, "]}}");
+    esp_err_t ret = sb.len >= sb.size
+        ? send_json(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"status too large\"}")
+        : send_json(req, "200 OK", json);
+    free(json);
+    return ret;
+}
+
+// Forgets devices on the switch: form field ip = an address, "inactive" or "all".
+static esp_err_t devices_forget_post(httpd_req_t *req)
+{
+    char body[64] = "";
+    if (req->content_len == 0 || req->content_len >= sizeof(body)) {
+        return send_result(req, "Unexpected request size");
+    }
+    size_t received = 0;
+    while (received < req->content_len) {
+        int n = httpd_req_recv(req, body + received, req->content_len - received);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (n <= 0) {
+            return ESP_FAIL;
+        }
+        received += (size_t)n;
+    }
+    body[received] = '\0';
+
+    char what[16];
+    if (form_field(body, "ip", what, sizeof(what)) != 1) {
+        return send_result(req, "Missing ip");
+    }
+    int removed;
+    uint32_t ip;
+    if (strcmp(what, "inactive") == 0 || strcmp(what, "all") == 0) {
+        removed = nat_forget_inactive(strcmp(what, "all") == 0);
+    } else if (ipv4_parse(what, &ip)) {
+        removed = nat_forget(ip) ? 1 : 0;
+    } else {
+        return send_result(req, "Invalid IP address");
+    }
+    ESP_LOGI(TAG, "Setup page: forgot %d device entr%s (%s)", removed, removed == 1 ? "y" : "ies", what);
+    char json[48];
+    snprintf(json, sizeof(json), "{\"ok\":true,\"removed\":%d}", removed);
     return send_json(req, "200 OK", json);
 }
 
@@ -423,6 +474,7 @@ void bridge_web_start(void)
         { .uri = "/api/config", .method = HTTP_GET, .handler = config_get },
         { .uri = "/api/config", .method = HTTP_POST, .handler = config_post },
         { .uri = "/api/ota", .method = HTTP_POST, .handler = ota_post },
+        { .uri = "/api/devices/forget", .method = HTTP_POST, .handler = devices_forget_post },
         { .uri = "/api/restart", .method = HTTP_POST, .handler = restart_post },
     };
     for (size_t i = 0; i < sizeof(handlers) / sizeof(handlers[0]); i++) {

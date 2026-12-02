@@ -77,6 +77,22 @@ int pnio_peer_count(void)
     return n;
 }
 
+int pnio_get_peers(pnio_peer_info_t *out, int max)
+{
+    int64_t now = esp_timer_get_time();
+    int n = 0;
+    portENTER_CRITICAL(&s_lock);
+    for (int i = 0; i < PNIO_MAX_PEERS && n < max; i++) {
+        if (fresh(i, now)) {
+            memcpy(out[n].mac, s_peers[i].mac, BR_MAC_LEN);
+            out[n].idle_s = (int32_t)((now - s_peers[i].seen_us) / 1000000);
+            n++;
+        }
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return n;
+}
+
 bool pnio_take_new_peer(uint8_t mac[6])
 {
     bool found = false;

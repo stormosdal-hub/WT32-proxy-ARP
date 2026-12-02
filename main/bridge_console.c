@@ -82,8 +82,23 @@ static int cmd_status(int argc, char **argv)
 
 static int cmd_nat(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "forget") == 0) {
+        uint32_t ip;
+        int removed;
+        if (strcmp(argv[2], "inactive") == 0 || strcmp(argv[2], "all") == 0) {
+            removed = nat_forget_inactive(strcmp(argv[2], "all") == 0);
+        } else if (ipv4_parse(argv[2], &ip)) {
+            removed = nat_forget(ip) ? 1 : 0;
+        } else {
+            printf("Usage: nat forget <a.b.c.d | inactive | all>\n");
+            return 1;
+        }
+        printf("Forgot %d device entr%s.\n", removed, removed == 1 ? "y" : "ies");
+        return 0;
+    }
     if (argc != 2 || (strcmp(argv[1], "on") != 0 && strcmp(argv[1], "off") != 0)) {
-        printf("Usage: nat <on | off>   (bridge other IPv4 devices on the switch too)\n");
+        printf("Usage: nat <on | off>   (bridge other IPv4 devices on the switch too)\n"
+               "       nat forget <a.b.c.d | inactive | all>\n");
         return 1;
     }
     bridge_config_t cfg;
@@ -182,7 +197,7 @@ void bridge_console_start(void)
         { .command = "status", .help = "Show links, PLC, frame counters and setup AP state", .func = cmd_status },
         { .command = "wifi", .help = "Set the Wi-Fi network to join", .hint = "<ssid> [password]", .func = cmd_wifi },
         { .command = "plcip", .help = "Set the PLC's IP address, or 'auto' to learn it", .hint = "<a.b.c.d | auto>", .func = cmd_plcip },
-        { .command = "nat", .help = "Also bridge other IPv4 devices on the switch", .hint = "<on | off>", .func = cmd_nat },
+        { .command = "nat", .help = "Also bridge other IPv4 devices on the switch, or forget saved ones", .hint = "<on | off> | forget <a.b.c.d | inactive | all>", .func = cmd_nat },
         { .command = "setup", .help = "Open or close the setup access point", .hint = "<on | off>", .func = cmd_setup },
         { .command = "setuppass", .help = "Set the setup access point password (8-63 characters)", .hint = "<password>", .func = cmd_setuppass },
         { .command = "restart", .help = "Restart the bridge (applies saved settings)", .func = cmd_restart },

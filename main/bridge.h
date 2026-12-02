@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "bridge_nat.h"
+#include "bridge_pnio.h"
 
 typedef struct {
     // Links
@@ -30,6 +31,7 @@ typedef struct {
     // PROFINET IO devices on Wi-Fi (bridge_pnio.h)
     uint32_t eth2wifi_pnio;     // PLC's cyclic/alarm frames sent to them
     int pnio_devices;
+    pnio_peer_info_t pnio_peers[PNIO_MAX_PEERS];
     // Setup access point
     bool setup_ap_active;
     int setup_ap_clients;

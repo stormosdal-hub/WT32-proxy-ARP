@@ -143,7 +143,14 @@ The laptop stays on its normal Wi-Fi with automatic IP (undo any static IP from 
 
 With *Also bridge other devices on the switch* on (the default in `sdkconfig.defaults`; setup page checkbox; console `nat on|off`), any other **IPv4** device on the switch is reachable over Wi-Fi too, e.g. a Linux board without Wi-Fi. The PLC is unaffected: its frames still pass unmodified, including *Accessible devices*.
 
-**How:** the access point only knows the PLC's MAC, so the bridge sends the other devices' frames under it. It rewrites the Ethernet source and ARP sender address on the way out, and on the way back picks the device by destination IP and restores its MAC. Devices are learned from their own traffic, kept in a table of up to 8 (`CONFIG_BRIDGE_NAT_MAX_DEVICES`), saved across restarts, and announced again after every Wi-Fi reconnect.
+**How:** the access point only knows the PLC's MAC, so the bridge sends the other devices' frames under it. It rewrites the Ethernet source and ARP sender address on the way out, and on the way back picks the device by destination IP and restores its MAC. Devices are learned from their own traffic, kept in a table of up to 8 (`CONFIG_BRIDGE_NAT_MAX_DEVICES`), and announced again after every Wi-Fi reconnect.
+
+**The device table is kept in flash (NVS).**
+- **Survives:** a power cycle, a firmware update and a change of Wi-Fi network. After a restart the devices show as *not seen since restart* until they send something.
+- **Removed:** with *Forget* on the setup page (one device, or all inactive ones), with `nat forget …` in the console, or with `factory-reset`. When the table is full, the device seen least recently makes room for a new one.
+- **Forgetting a device that's still there is harmless:** it's learned again with its next frame.
+
+PROFINET IO devices on Wi-Fi (section 7) are kept in RAM only and drop off after a minute of silence.
 
 **Requirements:**
 - **The PLC IP must be set.** It's how the bridge tells the PLC apart from the rest.
@@ -199,6 +206,11 @@ Set `CONFIG_BRIDGE_SETUP_AP_PASSWORD` in `sdkconfig.secrets` before flashing, or
 The bridge opens a separate WPA2 network, **`WT32-Bridge-Setup`**, and serves **http://192.168.4.1** on it:
 
 - **Status:** Ethernet link, Wi-Fi (network, signal, channel), PLC MAC and IP, frame counters and drops, reconnects, uptime, last reset reason, free memory.
+- **Devices:** a scrollable list of everything the bridge knows.
+  - **Order:** the PLC first, then other devices on the switch (all addresses of one device in one row, most recently active first), then PROFINET IO devices on Wi-Fi.
+  - **Each row shows:** status, MAC, frames to and from Wi-Fi, last seen.
+  - **Tools:** *All / Active / Inactive* filters and a search by IP or MAC.
+  - **Forget:** per device, or *Forget inactive devices*. *Inactive* means no frame in 5 minutes, or none since the restart.
 - **Settings:** Wi-Fi network and password, PLC IP, setup password, *Also bridge other devices on the switch*. *Save and restart* applies them in about 5 s. Leaving a password field empty keeps the saved one.
 - **Firmware update:** upload `build/wt32_eth2ap.bin`. Images from other projects are refused.
 
@@ -221,6 +233,7 @@ Type commands in the serial monitor (`idf.py -p COM6 monitor`) at the `bridge>` 
 | `wifi <ssid> [password]` | Saves the Wi-Fi network (quote names with spaces) |
 | `plcip <a.b.c.d \| auto>` | Saves the PLC IP |
 | `nat on` / `nat off` | Bridges other IPv4 devices on the switch too (applies after `restart`) |
+| `nat forget <a.b.c.d \| inactive \| all>` | Removes devices from the saved table (one address, the inactive ones, or all) |
 | `setup on` / `setup off` | Opens or closes the setup access point |
 | `setuppass <password>` | Saves the setup access point password |
 | `restart` | Restarts and applies saved settings |
@@ -263,7 +276,9 @@ Set `CONFIG_BRIDGE_MODE_SOFTAP=y` (instead of `CONFIG_BRIDGE_MODE_STA_CLONE=y`) 
 | Mode A: repeated `Wi-Fi disconnected (reason …)` | **201**: network not found (wrong SSID, or 5 GHz only). **15 / 202 / 204**: usually a wrong password. **210 / 211**: security mode mismatch. Also check MAC filtering on the router. Full list: ESP-IDF `wifi_err_reason_t` |
 | Mode A: connected, but no ping | PLC IP not in the router's subnet, client isolation on, or the laptop still has a static IP |
 | Mode A: another device isn't reachable | Check `status` / *Other devices*: it appears once it has sent an IP or ARP frame. Its IP must be static and in the router's subnet. `"Bridge other devices" stays off until the PLC IP is set` means exactly that |
-| Mode A: `Device table full: dropped …` | More devices than `CONFIG_BRIDGE_NAT_MAX_DEVICES` (8) talk on the switch. Raise it (up to 16) |
+| Mode A: `Device table full: dropped …` | More devices than `CONFIG_BRIDGE_NAT_MAX_DEVICES` (8) talk on the switch. Raise it (up to 16), or forget old ones on the setup page |
+| Mode A: the device list shows old devices | It's saved in flash on purpose. Use *Forget* or *Forget inactive devices* on the setup page, or `nat forget inactive` |
+| Mode A: "PLC IP" set to another device's IP | The bridge then joins Wi-Fi as that device: the PLC drops to IPv4-only access, with no *Accessible devices* and no PROFINET IO to Wi-Fi. Set it to the PLC's own IP |
 | Mode A: `Setup access point unavailable` / `disabled` | The setup password is shorter than 8 characters. Set one with the console: `setuppass <password>`, then `restart` |
 | Mode A: setup page doesn't open | Join `WT32-Bridge-Setup` first, then open `http://192.168.4.1` (not https). Phones may need "stay connected" because the network has no internet |
 | Mode A: `sdkconfig.defaults` Wi-Fi/PLC IP changes ignored | Settings saved on the bridge override the build defaults. Change them on the setup page, or run `factory-reset` |

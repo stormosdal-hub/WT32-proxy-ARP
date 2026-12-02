@@ -258,6 +258,44 @@ bool nat_ingress(uint8_t *frame, uint16_t len, const uint8_t *station_mac)
     return true;
 }
 
+bool nat_forget(uint32_t ip)
+{
+    if (!s_table) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_lock);
+    entry_t *e = find_by_ip(ip);
+    if (e) {
+        e->used = false;
+        s_dirty = true;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return e != NULL;
+}
+
+int nat_forget_inactive(bool all)
+{
+    if (!s_table) {
+        return 0;
+    }
+    int64_t now = esp_timer_get_time();
+    int removed = 0;
+    portENTER_CRITICAL(&s_lock);
+    for (int i = 0; i < s_max; i++) {
+        entry_t *e = &s_table[i];
+        bool active = e->last_seen_us != 0 && now - e->last_seen_us < (int64_t)NAT_ACTIVE_S * 1000000;
+        if (e->used && (all || !active)) {
+            e->used = false;
+            removed++;
+        }
+    }
+    if (removed) {
+        s_dirty = true;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return removed;
+}
+
 size_t nat_get_devices(nat_device_t *out, size_t max)
 {
     if (!s_table) {
